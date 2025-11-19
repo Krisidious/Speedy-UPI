@@ -1,0 +1,133 @@
+import requests
+import sqlite3
+import json
+from datetime import datetime
+
+# NHTSA API Endpoints
+VIN_DECODE_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVin/{vin}?format=json"
+MAKE_YEAR_MODELS_URL = "https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeYear/make/{make}/modelyear/{year}?format=json"
+
+# Database setup
+DB_FILE = "customer_data.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS customers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            vehicle_year INTEGER,
+            vehicle_make TEXT,
+            vehicle_model TEXT,
+            vehicle_trim TEXT,
+            vin TEXT,
+            specs JSON,
+            timestamp TEXT
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+def store_customer_data(data):
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cursor.execute('''
+        INSERT INTO customers (name, phone, vehicle_year, vehicle_make, vehicle_model, vehicle_trim, vin, specs, timestamp)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ''', (
+        data['name'], data['phone'], data['year'], data['make'], data['model'], data['trim'], data['vin'],
+        json.dumps(data['specs']), datetime.now().isoformat()
+    ))
+    conn.commit()
+    conn.close()
+    print("\nAutoBot: Your data has been securely stored. Thanks for chatting!")
+
+def fetch_vehicle_specs(year, make, model, trim, vin=None):
+    specs = {}
+    try:
+        if vin:
+            # Decode VIN if provided
+            response = requests.get(VIN_DECODE_URL.format(vin=vin))
+            if response.status_code == 200:
+                data = response.json()
+                results = data.get('Results', [])
+                for item in results:
+                    if item['Variable'] == 'Model Year':
+                        specs['year'] = item['Value']
+                    elif item['Variable'] == 'Make':
+                        specs['make'] = item['Value']
+                    elif item['Variable'] == 'Model':
+                        specs['model'] = item['Value']
+                    elif item['Variable'] == 'Engine Model':
+                        specs['engine'] = item['Value']
+                    elif item['Variable'] == 'Transmission Style':
+                        specs['transmission'] = item['Value']
+                    # Add more fields as needed
+                print("\nAutoBot: Fetched specs from VIN!")
+            else:
+                print("\nAutoBot: Oops, invalid VIN or API issue. Falling back to year/make/model search.")
+        else:
+            # Fetch by year/make
+            response = requests.get(MAKE_YEAR_MODELS_URL.format(make=make, year=year))
+            if response.status_code == 200:
+                data = response.json()
+                models = data.get('Results', [])
+                for m in models:
+                    if m['Model_Name'].lower() == model.lower():
+                        specs = {
+                            'year': year,
+                            'make': make,
+                            'model': model,
+                            'trim': trim,  # Trim not always available in API; using user input
+                            'note': 'Basic specs fetched. For detailed trim info, provide VIN next time.'
+                        }
+                        # NHTSA doesn't provide deep specs here; extend with other APIs if needed
+                        print("\nAutoBot: Fetched basic specs!")
+                        break
+            else:
+                print("\nAutoBot: API error fetching specs.")
+    except Exception as e:
+        print(f"\nAutoBot: Error fetching specs: {e}")
+    return specs
+
+def main():
+    init_db()
+    print("AutoBot: Hi! I'm AutoBot, your friendly auto company mascot. Let's get your vehicle details!")
+    
+    name = input("AutoBot: What's your name? ")
+    phone = input("AutoBot: Great! What's your phone number? ")
+    
+    try:
+        year = int(input("AutoBot: Vehicle year (e.g., 2023)? "))
+    except ValueError:
+        year = None
+        print("AutoBot: Invalid year. Skipping for now.")
+    
+    make = input("AutoBot: Vehicle make (e.g., Toyota)? ")
+    model = input("AutoBot: Vehicle model (e.g., Camry)? ")
+    trim = input("AutoBot: Trim package (e.g., LE)? ")
+    vin = input("AutoBot: Vehicle Identification Number (VIN), if available? (Press Enter to skip) ") or None
+    
+    print("\nAutoBot: Thanks! Fetching vehicle specs...")
+    specs = fetch_vehicle_specs(year, make, model, trim, vin)
+    
+    data = {
+        'name': name,
+        'phone': phone,
+        'year': year,
+        'make': make,
+        'model': model,
+        'trim': trim,
+        'vin': vin,
+        'specs': specs
+    }
+    
+    print("\nAutoBot: Here's what I have:")
+    print(json.dumps(data, indent=2))
+    
+    store_customer_data(data)
+
+if __name__ == "__main__":
+    main()
